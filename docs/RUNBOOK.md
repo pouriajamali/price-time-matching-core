@@ -1,6 +1,6 @@
 # User and reviewer runbook
 
-Run `matching help`, then the seven-command priority example and independent oracle from README. Output directories must be new. Expected example: five accepted, two rejected, two ordered trades (first maker, then second maker, both at resting price 100); remaining second-maker quantity is cancelled. Cancel-after-fill and reuse of the first maker ID reject without effects.
+Start with the [resize quickstart](../README.md#quickstart) and the [fixed expected fills](RESIZE.md#expected-fills). Output directories must be new. The original seven-command priority example remains a regression. It has five accepted commands, two rejections and two ordered trades, first maker then second maker, both at resting price 100. The remaining second-maker quantity is cancelled. Cancel-after-fill and reuse of the first maker ID reject without effects.
 
 `python tools/native_demo.py --cli PATH_TO_NATIVE_APP --out NEW_DIR` executes four histories: the example and 600 commands each for seeds 11, 7021, 20261109. Each runs scan baseline, indexed implementation and indexed replay: 12 native runs, 1,807 commands per implementation. Every command is checked by Python; exact event/final bytes must match across representations and replay. It also denies twelve malformed/bounded files and falsifies the oracle with eight corruptions: price, maker, trade order, trade ID, quantity, state hash, missing event and final conservation counter. A green receipt means these bounded correctness cases passed, not arbitrary input correctness.
 

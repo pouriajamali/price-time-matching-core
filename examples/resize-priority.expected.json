@@ -1,0 +1,26 @@
+{
+  "commands": 22,
+  "accepted": 13,
+  "rejected": 9,
+  "fills": [
+    {"tradeId":"7:1","makerId":"alpha","takerId":"take-one","priceTicks":100,"quantity":2},
+    {"tradeId":"11:1","makerId":"bravo","takerId":"take-two","priceTicks":100,"quantity":4},
+    {"tradeId":"11:2","makerId":"alpha","takerId":"take-two","priceTicks":100,"quantity":4},
+    {"tradeId":"12:1","makerId":"alpha","takerId":"take-three","priceTicks":100,"quantity":2},
+    {"tradeId":"12:2","makerId":"far","takerId":"take-three","priceTicks":101,"quantity":1}
+  ],
+  "rejectionsByInputRow": {
+    "11":"NOT_RESTING", "12":"UNKNOWN_ID", "13":"INVALID_COMMAND",
+    "14":"INVALID_COMMAND", "15":"INVALID_COMMAND", "17":"NOT_RESTING",
+    "20":"INVALID_ID", "21":"INVALID_COMMAND", "22":"DUPLICATE_ID"
+  },
+  "final": {
+    "acceptedSequence": 13,
+    "acceptedQuantity": 34,
+    "executedQuantity": 13,
+    "cancelledQuantity": 8,
+    "executedNotional": 1301,
+    "bidPriority": [],
+    "askPriority": []
+  }
+}

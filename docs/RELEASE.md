@@ -1,4 +1,16 @@
-# v0.1.0-preview.1 - Price-Time Matching Core
+# Price-Time Matching Core release notes
+
+## v0.1.0-preview.3
+
+The signed source release adds remaining-quantity adjustments for resting orders. A decrease or equal-size update preserves queue position. An increase moves the whole resting order to the end of its price queue. The synthetic replay supplies an exact fill tape, an independent Python check and machine-readable results from both C# engines.
+
+See the [upgrade guide](RESIZE.md), [source quickstart](../README.md#quickstart) and [checksum verification](../PROVENANCE.md). The archived source is the release asset alongside the checksum and signature. Validation is local and uses the existing .NET SDK 10.0.404 and runtime 10.0.15 pins.
+
+## Earlier native previews
+
+The [v0.1.0-preview.2](https://github.com/pouriajamali/price-time-matching-core/releases/tag/v0.1.0-preview.2) release provides the earlier native packages and bounded capacity-model checks.
+
+### v0.1.0-preview.1
 
 Published packages require exact-commit native build/test/package jobs, signed tag/checksums and actual downloadable archive verification. A prepared pipeline or local candidate is separate evidence.
 

@@ -9,14 +9,26 @@ def require(ok,message):
     if not ok:raise ValueError(message)
 def state_hash(state):
     text=''.join(str(state[k])+'\n' for k in ['acceptedSequence','acceptedQuantity','executedQuantity','cancelledQuantity','executedNotional'])
-    for o in state['orders']:text+='|'.join(str(o[k]) for k in ['orderId','side','priceTicks','acceptedSequence','acceptedQuantity','remainingQuantity','executedQuantity','cancelledQuantity'])+'\n'
+    for order in state['orders']:
+        fields = ['orderId', 'side', 'priceTicks', 'acceptedSequence', 'acceptedQuantity',
+                  'remainingQuantity', 'executedQuantity', 'cancelledQuantity']
+        if 'prioritySequence' in order:
+            fields.append('prioritySequence')
+        text += '|'.join(str(order[field]) for field in fields) + '\n'
     return hashlib.sha256(text.encode('ascii')).hexdigest()
+
+def priority(order):
+    return order.get('prioritySequence', order['acceptedSequence'])
+
 class Model:
-    def __init__(self):self.orders={};self.seq=0;self.accepted=0;self.executed=0;self.cancelled=0;self.notional=0
+    def __init__(self,resting=10000,lifetime_ids=100000):
+        require(type(resting)==int and type(lifetime_ids)==int and 1<=resting<=10000 and resting<=lifetime_ids<=100000,'Invalid bounded limits')
+        self.resting=resting;self.lifetime_ids=lifetime_ids
+        self.orders={};self.seq=0;self.accepted=0;self.executed=0;self.cancelled=0;self.notional=0
     def snapshot(self):
         orders=sorted(self.orders.values(),key=lambda o:o['orderId']);rest=[o for o in orders if o['remainingQuantity']]
-        bids=sorted((o for o in rest if o['side']=='buy'),key=lambda o:(-o['priceTicks'],o['acceptedSequence']))
-        asks=sorted((o for o in rest if o['side']=='sell'),key=lambda o:(o['priceTicks'],o['acceptedSequence']))
+        bids=sorted((o for o in rest if o['side']=='buy'),key=lambda o:(-o['priceTicks'],priority(o)))
+        asks=sorted((o for o in rest if o['side']=='sell'),key=lambda o:(o['priceTicks'],priority(o)))
         for o in orders:require(o['acceptedQuantity']==o['remainingQuantity']+o['executedQuantity']+o['cancelledQuantity'],'Per-order conservation')
         require(self.accepted==sum(o['remainingQuantity'] for o in orders)+2*self.executed+self.cancelled,'Global conservation')
         require(not bids or not asks or bids[0]['priceTicks']<asks[0]['priceTicks'],'Uncrossed resting book')
@@ -25,28 +37,44 @@ class Model:
         def reject(reason):return dict(status='REJECTED',reason=reason,acceptedSequence=self.seq,trades=[])
         identity=c['orderId'];kind=c['kind'];side=c.get('side');price=c.get('priceTicks');quantity=c.get('quantity')
         if not isinstance(identity,str) or not re.fullmatch('[a-z0-9][a-z0-9-]{0,31}',identity):return reject('INVALID_ID')
-        if not ((kind=='limit' and side in ['buy','sell'] and type(price)==int and 1<=price<=1000000 and type(quantity)==int and 1<=quantity<=1000000) or (kind=='cancel' and side is None and price is None and quantity is None)):return reject('INVALID_COMMAND')
+        units = type(quantity) is int and 1 <= quantity <= 1000000
+        limit = kind == 'limit' and side in ['buy', 'sell'] and type(price) is int and 1 <= price <= 1000000 and units
+        update = side is None and price is None and (kind == 'cancel' and quantity is None or kind == 'resize' and units)
+        if not (limit or update):return reject('INVALID_COMMAND')
         if self.seq==MAX:return reject('SEQUENCE_EXHAUSTED')
-        if kind=='cancel':
+        if update:
             if identity not in self.orders:return reject('UNKNOWN_ID')
             old=self.orders[identity]
             if not old['remainingQuantity']:return reject('NOT_RESTING')
-            if self.cancelled+old['remainingQuantity']>MAX:return reject('ARITHMETIC_EXHAUSTED')
-            self.cancelled+=old['remainingQuantity'];old['cancelledQuantity']+=old['remainingQuantity'];old['remainingQuantity']=0;self.seq+=1
-            return dict(status='ACCEPTED',reason='CANCEL',acceptedSequence=self.seq,trades=[])
+            target = quantity if kind == 'resize' else 0
+            difference = target - old['remainingQuantity']
+            if difference > 0:
+                if self.accepted + difference > MAX or old['acceptedQuantity'] + difference > MAX:
+                    return reject('ARITHMETIC_EXHAUSTED')
+                self.accepted += difference
+                old['acceptedQuantity'] += difference
+                old['prioritySequence'] = self.seq + 1
+            elif difference < 0:
+                if self.cancelled - difference > MAX or old['cancelledQuantity'] - difference > MAX:
+                    return reject('ARITHMETIC_EXHAUSTED')
+                self.cancelled -= difference
+                old['cancelledQuantity'] -= difference
+            old['remainingQuantity'] = target
+            self.seq += 1
+            return dict(status='ACCEPTED', reason=kind.upper(), acceptedSequence=self.seq, trades=[])
         if identity in self.orders:return reject('DUPLICATE_ID')
-        if len(self.orders)==100000:return reject('LIFETIME_ID_CAPACITY')
+        if len(self.orders)==self.lifetime_ids:return reject('LIFETIME_ID_CAPACITY')
         # Independent scan selects one best candidate repeatedly from a copied plain dictionary.
         import copy
         updated=copy.deepcopy(self.orders);remaining=quantity;trades=[];executed=self.executed;notional=self.notional
         while remaining:
             candidates=[o for o in updated.values() if o['remainingQuantity']>0 and o['side']!=side and (o['priceTicks']<=price if side=='buy' else o['priceTicks']>=price)]
             if not candidates:break
-            best=min(candidates,key=lambda o:((o['priceTicks'] if side=='buy' else -o['priceTicks']),o['acceptedSequence']))
+            best=min(candidates,key=lambda o:((o['priceTicks'] if side=='buy' else -o['priceTicks']),priority(o)))
             amount=min(best['remainingQuantity'],remaining);best['remainingQuantity']-=amount;best['executedQuantity']+=amount;remaining-=amount;executed+=amount;notional+=amount*best['priceTicks']
             trades.append(dict(tradeId=str(self.seq+1)+':'+str(len(trades)+1),makerId=best['orderId'],takerId=identity,priceTicks=best['priceTicks'],quantity=amount))
         if max(self.accepted+quantity,executed,notional)>MAX:return reject('ARITHMETIC_EXHAUSTED')
-        if sum(o['remainingQuantity']>0 for o in updated.values())+(remaining>0)>10000:return reject('RESTING_CAPACITY')
+        if sum(o['remainingQuantity']>0 for o in updated.values())+(remaining>0)>self.resting:return reject('RESTING_CAPACITY')
         updated[identity]=dict(orderId=identity,side=side,priceTicks=price,acceptedSequence=self.seq+1,acceptedQuantity=quantity,remainingQuantity=remaining,executedQuantity=quantity-remaining,cancelledQuantity=0)
         self.orders=updated;self.seq+=1;self.accepted+=quantity;self.executed=executed;self.notional=notional
         return dict(status='ACCEPTED',reason='LIMIT',acceptedSequence=self.seq,trades=trades)

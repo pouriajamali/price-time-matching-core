@@ -1,8 +1,14 @@
 # Provenance and verification
 
-Expected SSH signing fingerprint: `SHA256:AgU5bZlJSjUu0KsWMmVEEr+BfXpcMVNroTA33bHcQdU`.
+For the v0.1.0-preview.3 source archive, the expected SSH signing fingerprint is `SHA256:bfGqkoLmdzHUZUsipITz8XS/0jb7dx0Yn8NgVAQk8SI`. Earlier preview archives keep the historical fingerprint `SHA256:AgU5bZlJSjUu0KsWMmVEEr+BfXpcMVNroTA33bHcQdU`.
 
-Before executing a downloaded release, compare this pin with a trusted channel. Download the chosen archive plus SHA256SUMS.txt, SHA256SUMS.txt.sig and SIGNING-PUBLIC-KEY.pub into one directory. From a trusted checkout, run:
+Download the source ZIP, `SHA256SUMS.txt` and `SHA256SUMS.txt.sig` from the release. Obtain the matching public key from a trusted channel such as the [maintainer's registered GitHub signing keys](https://api.github.com/users/pouriajamali/ssh_signing_keys). Compare its fingerprint to the release pin and save that single public key as `SIGNING-PUBLIC-KEY.pub` alongside the downloads. From a trusted checkout:
+
+```sh
+python tools/verify_downloads.py --directory DOWNLOAD_DIR --work NEW_VERIFY_DIR --trusted-fingerprint SHA256:bfGqkoLmdzHUZUsipITz8XS/0jb7dx0Yn8NgVAQk8SI --archive price-time-matching-core-v0.1.0-preview.3-source.zip
+```
+
+For an earlier preview, download its chosen archive, checksum list, signature and public key into one directory. Use the historical pin:
 
 ```sh
 python tools/verify_downloads.py --directory DOWNLOAD_DIR --work NEW_VERIFY_DIR --trusted-fingerprint SHA256:AgU5bZlJSjUu0KsWMmVEEr+BfXpcMVNroTA33bHcQdU --archive EXACT_ARCHIVE_NAME

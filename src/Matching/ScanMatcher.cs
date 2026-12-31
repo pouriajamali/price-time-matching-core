@@ -37,7 +37,7 @@ public sealed class ScanMatcher : IMatcher
         var nextSequence = sequence + 1;
         try
         {
-            if (c.Kind == "cancel")
+            if (c.Kind is "cancel" or "resize")
             {
                 int index = copy.FindIndex(o => o.OrderId == c.OrderId);
                 if (index < 0)
@@ -45,11 +45,17 @@ public sealed class ScanMatcher : IMatcher
                 var old = copy[index];
                 if (old.RemainingQuantity == 0)
                     return Reject("NOT_RESTING");
-                nextCancelled = checked(cancelled + old.RemainingQuantity);
+                var target = c.Quantity ?? 0;
+                var added = Math.Max(0, target - old.RemainingQuantity);
+                var removed = Math.Max(0, old.RemainingQuantity - target);
+                nextAccepted = checked(accepted + added);
+                nextCancelled = checked(cancelled + removed);
                 copy[index] = old with
                 {
-                    CancelledQuantity = old.CancelledQuantity + old.RemainingQuantity,
-                    RemainingQuantity = 0
+                    AcceptedQuantity = checked(old.AcceptedQuantity + added),
+                    CancelledQuantity = checked(old.CancelledQuantity + removed),
+                    RemainingQuantity = target,
+                    PrioritySequence = added > 0 ? nextSequence : old.PrioritySequence
                 };
             }
             else
@@ -62,7 +68,7 @@ public sealed class ScanMatcher : IMatcher
                 nextAccepted = checked(accepted + quantity);
                 var remaining = quantity;
                 var candidates = copy.Select((o, i) => (Order: o, Index: i)).Where(x => x.Order.RemainingQuantity > 0 && x.Order.Side != c.Side && (c.Side == "buy" ? x.Order.PriceTicks <= c.PriceTicks : x.Order.PriceTicks >= c.PriceTicks));
-                var sorted = c.Side == "buy" ? candidates.OrderBy(x => x.Order.PriceTicks).ThenBy(x => x.Order.AcceptedSequence) : candidates.OrderByDescending(x => x.Order.PriceTicks).ThenBy(x => x.Order.AcceptedSequence);
+                var sorted = c.Side == "buy" ? candidates.OrderBy(x => x.Order.PriceTicks).ThenBy(x => x.Order.EffectivePriority) : candidates.OrderByDescending(x => x.Order.PriceTicks).ThenBy(x => x.Order.EffectivePriority);
                 foreach (var item in sorted)
                 {
                     if (remaining == 0)
@@ -96,7 +102,7 @@ public sealed class ScanMatcher : IMatcher
         executed = nextExecuted;
         cancelled = nextCancelled;
         notional = nextNotional;
-        return new("ACCEPTED", c.Kind == "limit" ? "LIMIT" : "CANCEL", sequence, trades);
+        return new("ACCEPTED", c.Kind.ToUpperInvariant(), sequence, trades);
     }
 
     public Snapshot Snapshot() => Contract.Describe(sequence, accepted, executed, cancelled, notional, ledger);

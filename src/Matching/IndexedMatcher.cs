@@ -5,10 +5,14 @@ public sealed class IndexedMatcher : IMatcher
     private sealed class Order(string id, string side, long price, long sequence, long quantity)
     {
         public readonly string Id = id, Side = side;
-        public readonly long Price = price, Sequence = sequence, Quantity = quantity;
-        public long Remaining = quantity, Executed, Cancelled;
+        public readonly long Price = price, Sequence = sequence;
+        public long Accepted = quantity, Remaining = quantity, Executed, Cancelled;
+        public long? PrioritySequence;
         public LinkedListNode<Order>? Node;
-        public OrderView View() => new(Id, Side, Price, Sequence, Quantity, Remaining, Executed, Cancelled);
+        public OrderView View() => new(Id, Side, Price, Sequence, Accepted, Remaining, Executed, Cancelled)
+        {
+            PrioritySequence = this.PrioritySequence
+        };
     }
 
     private readonly Dictionary<string, Order> orders = new(StringComparer.Ordinal);
@@ -40,8 +44,8 @@ public sealed class IndexedMatcher : IMatcher
             return Reject(invalid);
         if (sequence == long.MaxValue)
             return Reject("SEQUENCE_EXHAUSTED");
-        if (command.Kind == "cancel")
-            return Cancel(command.OrderId);
+        if (command.Kind is "cancel" or "resize")
+            return ChangeRemaining(command);
         if (orders.ContainsKey(command.OrderId))
             return Reject("DUPLICATE_ID");
         if (orders.Count == limits.LifetimeIds)
@@ -117,28 +121,46 @@ public sealed class IndexedMatcher : IMatcher
         return new("ACCEPTED", "LIMIT", sequence, trades);
     }
 
-    private Result Cancel(string id)
+    private Result ChangeRemaining(Command command)
     {
-        if (!orders.TryGetValue(id, out var order))
+        if (!orders.TryGetValue(command.OrderId, out var order))
             return Reject("UNKNOWN_ID");
         if (order.Remaining == 0)
             return Reject("NOT_RESTING");
-        long nextCancelled;
+        var target = command.Quantity ?? 0;
+        var added = Math.Max(0, target - order.Remaining);
+        var removed = Math.Max(0, order.Remaining - target);
+        long nextAccepted, nextCancelled, nextOrderAccepted, nextOrderCancelled;
         try
         {
-            nextCancelled = checked(cancelled + order.Remaining);
+            nextAccepted = checked(accepted + added);
+            nextCancelled = checked(cancelled + removed);
+            nextOrderAccepted = checked(order.Accepted + added);
+            nextOrderCancelled = checked(order.Cancelled + removed);
         }
         catch (OverflowException)
         {
             return Reject("ARITHMETIC_EXHAUSTED");
         }
 
-        order.Cancelled += order.Remaining;
-        order.Remaining = 0;
-        Remove(order);
+        if (target == 0)
+            Remove(order);
+        else if (added > 0)
+        {
+            var node = order.Node!;
+            var queue = node.List!;
+            queue.Remove(node);
+            queue.AddLast(node);
+            order.PrioritySequence = sequence + 1;
+        }
+
+        order.Accepted = nextOrderAccepted;
+        order.Cancelled = nextOrderCancelled;
+        order.Remaining = target;
+        accepted = nextAccepted;
         cancelled = nextCancelled;
         sequence++;
-        return new("ACCEPTED", "CANCEL", sequence, Array.Empty<Trade>());
+        return new("ACCEPTED", command.Kind.ToUpperInvariant(), sequence, Array.Empty<Trade>());
     }
 
     private void Remove(Order order)

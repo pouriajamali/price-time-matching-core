@@ -8,7 +8,7 @@ try
 {
     if (args.Length == 1 && args[0] is "help" or "version")
     {
-        Console.WriteLine(args[0] == "version" ? Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion : "Synthetic single-writer matching lab v1. run INPUT.jsonl NEW_OUTPUT_DIR [indexed|scan]; input <=8MiB, frame<=4096 UTF-8 bytes, commands<=20000. No network or persistent book.");
+        Console.WriteLine(args[0] == "version" ? Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion : "Synthetic single-writer matching lab. run INPUT.jsonl NEW_OUTPUT_DIR [indexed|scan]; commands: limit, cancel, resize. Input <=8MiB, frame<=4096 UTF-8 bytes, commands<=20000.");
         return 0;
     }
 

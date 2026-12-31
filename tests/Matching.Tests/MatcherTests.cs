@@ -81,6 +81,79 @@ public class MatcherTests
         }
     }
 
+    [Fact]
+    public void ResizeOnlyRequeuesIncreasesAndPriceStillTakesPrecedence()
+    {
+        foreach (var engine in Engines())
+        {
+            engine.Apply(Limit("first", "buy", 100, 5));
+            engine.Apply(Limit("second", "buy", 100, 3));
+            engine.Apply(Limit("lower", "buy", 99, 2));
+            Assert.Equal("first", Assert.Single(engine.Apply(Limit("take", "sell", 100, 1)).Trades).MakerId);
+
+            var decrease = engine.Apply(new("resize", "first", Quantity: 3));
+            Assert.Equal(("ACCEPTED", "RESIZE", 5L), (decrease.Status, decrease.Reason, decrease.AcceptedSequence));
+            Assert.Empty(decrease.Trades);
+            Assert.Equal(new[] { "first", "second", "lower" }, engine.Snapshot().BidPriority);
+
+            Assert.Empty(engine.Apply(new("resize", "first", Quantity: 4)).Trades);
+            Assert.Equal(new[] { "second", "first", "lower" }, engine.Snapshot().BidPriority);
+            var unchanged = engine.Apply(new("resize", "second", Quantity: 3));
+            Assert.Equal(("ACCEPTED", "RESIZE", 7L), (unchanged.Status, unchanged.Reason, unchanged.AcceptedSequence));
+            Assert.Empty(unchanged.Trades);
+            Assert.Empty(engine.Apply(new("resize", "first", Quantity: 2)).Trades);
+            Assert.Equal(new[] { "second", "first", "lower" }, engine.Snapshot().BidPriority);
+            var updated = Assert.Single(engine.Snapshot().Orders, order => order.OrderId == "first");
+            Assert.Equal((1L, 6L, 6L, 2L, 1L, 3L),
+                (updated.AcceptedSequence, updated.PrioritySequence!.Value, updated.AcceptedQuantity,
+                 updated.RemainingQuantity, updated.ExecutedQuantity, updated.CancelledQuantity));
+
+            var fills = engine.Apply(Limit("sweep", "sell", 99, 6)).Trades;
+            Assert.Equal(new Trade[]
+            {
+                new("9:1", "second", "sweep", 100, 3),
+                new("9:2", "first", "sweep", 100, 2),
+                new("9:3", "lower", "sweep", 99, 1)
+            }, fills);
+        }
+    }
+
+    [Fact]
+    public void ResizeUsesRemainingUnitsAndNoExtraCapacitySlot()
+    {
+        foreach (var engine in Engines(new(1, 1)))
+        {
+            engine.Apply(Limit("a", "sell", 100, 1));
+            Assert.Equal("RESIZE", engine.Apply(new("resize", "a", Quantity: 1000000)).Reason);
+            Assert.Equal(1000000L, Assert.Single(engine.Snapshot().Orders).RemainingQuantity);
+            Assert.Equal("RESIZE", engine.Apply(new("resize", "a", Quantity: 1)).Reason);
+            RejectedWithoutEffects(engine, new("resize", "a", Quantity: 0), "INVALID_COMMAND");
+            RejectedWithoutEffects(engine, new("resize", "a", Quantity: 1000001), "INVALID_COMMAND");
+            RejectedWithoutEffects(engine, new("resize", "a", PriceTicks: 100, Quantity: 1), "INVALID_COMMAND");
+            Assert.Equal("CANCEL", engine.Apply(new("cancel", "a")).Reason);
+            RejectedWithoutEffects(engine, new("resize", "a", Quantity: 1), "NOT_RESTING");
+            RejectedWithoutEffects(engine, new("resize", "missing", Quantity: 1), "UNKNOWN_ID");
+        }
+    }
+
+    [Fact]
+    public void ResizeOverflowAndSequenceExhaustionPreserveTheQueue()
+    {
+        IMatcher[] engines =
+        {
+            new ScanMatcher(long.MaxValue - 2, long.MaxValue - 2, 0, long.MaxValue, 0),
+            new IndexedMatcher(long.MaxValue - 2, long.MaxValue - 2, 0, long.MaxValue, 0)
+        };
+        foreach (var engine in engines)
+        {
+            engine.Apply(Limit("a", "sell", 100, 2));
+            RejectedWithoutEffects(engine, new("resize", "a", Quantity: 1), "ARITHMETIC_EXHAUSTED");
+            RejectedWithoutEffects(engine, new("resize", "a", Quantity: 3), "ARITHMETIC_EXHAUSTED");
+            Assert.Equal(long.MaxValue, engine.Apply(new("resize", "a", Quantity: 2)).AcceptedSequence);
+            RejectedWithoutEffects(engine, new("resize", "a", Quantity: 2), "SEQUENCE_EXHAUSTED");
+        }
+    }
+
     [Theory]
     [InlineData(0, 1)]
     [InlineData(1000001, 1)]

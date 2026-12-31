@@ -1,92 +1,47 @@
-> **Latest release: [v0.1.0-preview.2](https://github.com/pouriajamali/price-time-matching-core/releases/tag/v0.1.0-preview.2).** Use that release for downloads and its [exact tag source](https://github.com/pouriajamali/price-time-matching-core/tree/v0.1.0-preview.2) for the capacity-model implementation and current instructions. This default branch retains the older implementation/history documented below; it does not contain the preview.2 implementation. Verify downloads using the provenance instructions at the tag.
+> **Latest release [v0.1.0-preview.3](https://github.com/pouriajamali/price-time-matching-core/releases/tag/v0.1.0-preview.3)** · [Exact tag source](https://github.com/pouriajamali/price-time-matching-core/tree/v0.1.0-preview.3) · [Verify downloads](PROVENANCE.md)
 
 # Price-Time Matching Core
 
-Maintained by [Pouria Jamali](https://github.com/pouriajamali) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+An offline C#/.NET library and CLI for replaying limit orders on one synthetic instrument. Use it to see why a resting order fills first and whether a size change moves it behind other orders at the same price. Two C# implementations and an independent Python model check the ordered trades and full ledger.
 
-A small C#/.NET 10 library and offline CLI for **one synthetic instrument**. Submit limit orders and cancels, inspect ordered synthetic trades, and reproduce the resulting book from the same ordered input.
+Maintained by [Pouria Jamali](https://github.com/pouriajamali) · MIT · [Contributing](CONTRIBUTING.md) · [Private security reports](SECURITY.md)
 
-The interesting decision is explicit: accepted command sequence defines FIFO. A rejected command leaves the ledger, sequence and trade output unchanged. Two safe C# implementations and a separate Python model check that contract after every command.
+## Same price, different priority
 
-## Decision and proof first
-
-| Decision | Executable proof |
-| --- | --- |
-| Better price precedes arrival; equal-price orders keep FIFO after partial fills | `PricePriorityPrecedesArrivalAndMakerPriceDeterminesTrade`, `SamePriceFifoSurvivesPartialFillAndInterveningRejection`; `examples/priority.jsonl` |
-| Execution uses the resting order's price | Independent oracle compares every ordered trade, including price, maker, quantity and deterministic ID |
-| Capacity and checked arithmetic reject before effects | Prospective-capacity tests, full 10,000 boundary and overflow counterexamples in `MatcherTests.cs` |
-| Each accepted order conserves quantity | Per-command ledger hashes and full final ledger checked by a differently structured Python model |
-| After stopping, rebuild from original ordered input | Demo runs indexed replay twice and compares exact events/final bytes with the scan baseline; there is no durable book recovery claim |
-| Invalid JSON or framing anywhere prevents all processing | Twelve hostile-file cases plus 16 byte-framing regressions, including terminal bare CR, multiple rows, exact 4,096-byte boundaries and valid LF/CRLF/final EOF controls |
-
-## Start with the demo
-
-Previous preview: [`v0.1.0-preview.1`](https://github.com/pouriajamali/price-time-matching-core/releases/tag/v0.1.0-preview.1). Download **[Windows x64](https://github.com/pouriajamali/price-time-matching-core/releases/download/v0.1.0-preview.1/price-time-matching-core-v0.1.0-preview.1-win-x64.zip)**, **[Linux x64](https://github.com/pouriajamali/price-time-matching-core/releases/download/v0.1.0-preview.1/price-time-matching-core-v0.1.0-preview.1-linux-x64.tar.gz)** or [source](https://github.com/pouriajamali/price-time-matching-core/releases/download/v0.1.0-preview.1/price-time-matching-core-v0.1.0-preview.1-source.zip). Get the [checksums](https://github.com/pouriajamali/price-time-matching-core/releases/download/v0.1.0-preview.1/SHA256SUMS.txt), [checksum signature](https://github.com/pouriajamali/price-time-matching-core/releases/download/v0.1.0-preview.1/SHA256SUMS.txt.sig) and [public key](https://github.com/pouriajamali/price-time-matching-core/releases/download/v0.1.0-preview.1/SIGNING-PUBLIC-KEY.pub); verify downloaded bytes with [PROVENANCE.md](PROVENANCE.md) before executing them. Local builds and CI artifacts are separate from published releases.
-
-Windows x64 ZIP and Linux x64 tar.gz contain the self-contained runtime, examples, Python verifier and full notices. Python 3.12+ is needed for independent evidence, not for the CLI itself.
-
-Windows PowerShell, from the extracted directory:
-
-```powershell
-.\matching.exe run examples/priority.jsonl my-first-replay indexed
-Get-Content my-first-replay/events.jsonl
-python tools/oracle.py --input examples/priority.jsonl --output my-first-replay --receipt my-first-oracle.json
-python tools/native_demo.py --cli .\matching.exe --out complete-native-demo
-```
-
-Linux:
-
-```sh
-./matching run examples/priority.jsonl my-first-replay indexed
-python3 tools/oracle.py --input examples/priority.jsonl --output my-first-replay --receipt my-first-oracle.json
-python3 tools/native_demo.py --cli ./matching --out complete-native-demo
-```
-
-Choose a **new output directory** each time. CLI `COMPLETE_NOT_INDEPENDENT_PROOF` means bounded processing completed; the oracle must separately pass. The native demo checks four histories, 1,807 commands per implementation, 12 runs, 12 hostile inputs, 16 byte-framing regressions and eight deliberate output corruptions. Runtime limits can stop a larger replay; incomplete files are never a passing receipt.
-
-## Input and output
-
-Each UTF-8 JSONL row is one command. Units are positive integer price ticks and quantity units, both 1..1,000,000. There is no currency conversion, floating price, account, network or exchange adapter. Cancel has no side/price/quantity fields. Order IDs are lowercase ASCII alphanumeric/hyphen, 1..32 characters, starting alphanumeric.
-
-```json
-{"kind":"limit","orderId":"buy-1","side":"buy","priceTicks":100,"quantity":5}
-{"kind":"cancel","orderId":"buy-1"}
-```
-
-`events.jsonl` records each input, accepted/rejected result, ordered trades and full-ledger hash. `final.json` contains every accepted order's conservation counters and current bid/ask priority. `receipt.json` identifies exact input bytes and source version. Integer JSON numbers require an exact integer reader; JavaScript floating-point parsing is unsuitable for general Int64 counters.
-
-## Architecture and limits
+A smaller or unchanged remaining quantity keeps the order's place. An increase sends the whole remaining order to the end of its price queue. A partial fill keeps its place, and a cancel removes the remaining order. In this example, every box shows the front-to-back queue at price 100.
 
 ```mermaid
 flowchart LR
-  A[Bounded UTF-8 JSONL preflight] --> B[One sequential caller]
-  B --> C[Scan baseline or indexed price levels]
-  C --> D[Per-command events and ledger hash]
-  D --> E[Independent Python scan oracle]
+  A["Alpha → Bravo → Charlie<br/>After reduction and partial fill"]
+  B["Bravo → Charlie → Alpha<br/>After Alpha increases"]
+  C["Bravo → Alpha<br/>After Charlie cancels"]
+  A --> B --> C
 ```
 
-The baseline copies a plain ledger and scans/sorts candidates. The indexed alternative uses BCL sorted price levels, linked FIFO queues and an ID index. It plans matches and all checked totals before mutation. This is a correctness comparison; the evidence adapter hashes complete ledgers and is **not a latency benchmark**. No speedup is claimed.
+## Quickstart
 
-At most 10,000 simultaneous resting orders and 100,000 lifetime accepted IDs per library instance; filled/cancelled IDs stay reserved. CLI: 8 MiB input, 4,096 bytes/frame, 20,000 commands, 60-second replay budget, 32 MiB events and 32 MiB final snapshot. All input schema/framing is validated before engine/output creation. Semantic rejections are recorded without effects. Memory-allocation/process/OS failure is outside domain-atomicity guarantees.
-
-One caller owns an instance; it is not thread-safe. Replace, market orders, self-trade prevention, multi-instrument routing, fees, crash durability and venue conformance are excluded. A synthetic trade event is not a real transaction or profitability result.
-
-## Build and review
-
-The current [v0.1.0-preview.2 source](https://github.com/pouriajamali/price-time-matching-core/tree/90ecf0d07b8486bd208ba2498ba6933d75fbcdbd) pins SDK 10.0.404, runtime 10.0.15 and C# 14, matching the accepted Windows/Linux package manifests. Build that exact release source with the commands below. The older implementation retained on this default branch still pins SDK 10.0.403/runtime 10.0.14; it is historical source, not the current release. The application uses BCL only. xUnit v3 4.0.3 is test-only. No preview, unsafe code, AOT, services, credentials or package install is needed for the self-contained CLI.
+Use .NET SDK **10.0.404** (runtime **10.0.15**) and Python 3.12 or later. Extract the signed source archive and run from the directory containing `PriceTimeMatching.slnx`. The source build uses the .NET runtime on your machine and resolves the pinned restore inputs.
 
 ```sh
 dotnet restore PriceTimeMatching.slnx --locked-mode
 dotnet build PriceTimeMatching.slnx -c Release --no-restore
-dotnet run --project tests/Matching.Tests/Matching.Tests.csproj -c Release --no-build
+dotnet src/Matching.Cli/bin/Release/net10.0/matching.dll run examples/resize-priority.jsonl resize-indexed indexed
+dotnet src/Matching.Cli/bin/Release/net10.0/matching.dll run examples/resize-priority.jsonl resize-scan scan
+python -B tools/check_resize.py resize-indexed resize-scan
 ```
 
-See [contract](docs/CONTRACT.md), [decisions](docs/ADR.md), [runbook](docs/RUNBOOK.md), [release scope](docs/RELEASE.md), [provenance](PROVENANCE.md) and [contributing](CONTRIBUTING.md). MIT covers original code; bundled runtime retains its own full notices.
+Choose fresh output directories. The CLI exits **0** after completed replay, including recorded domain rejections. Exit **2** means the file, invocation, or run failed. The Python check exits **0** when both the independent model and the [fixed expected tape](examples/resize-priority.expected.json) agree with a completed replay. Across 22 commands, expect 13 accepted commands, nine rejections and five fills. In the middle sweep, Bravo fills four units before Alpha fills four, both at price 100.
 
-[CI resource policy](docs/CI-POLICY.md): the workflow definition separates documentation checks from native validation. GitHub Actions is disabled. Published runtime tags and release assets remain unchanged.
+- `events.jsonl` records the normalized input, result, ordered trades and state hash for each command.
+- `final.json` contains the final ledger and resting priority arrays. `receipt.json` identifies the input bytes and build.
+- [Upgrade guide and resize contract](docs/RESIZE.md) covers new input, ledger semantics and existing readers. The original [limit/cancel example](examples/priority.jsonl) is also available. Use an exact integer reader for general signed Int64 counters.
 
-## Source readability
+## Build, verify and report an issue
 
-The current source expands compact C# layout for review. The published preview links identify its frozen runtime release. Formatting preserves complete syntax, token text and values, comments and directives; it does not introduce a runtime behavior or performance claim.
+```sh
+dotnet run --project tests/Matching.Tests/Matching.Tests.csproj -c Release --no-build --no-restore
+```
 
-To reproduce a published package, use its exact original runtime source: [v0.1.0-preview.1 source](https://github.com/pouriajamali/price-time-matching-core/tree/e17d9f9aacdbca9a20d316ae08afb048842a22c6) (`e17d9f9aacdbca9a20d316ae08afb048842a22c6`). Later `main` layout is reviewed separately from those frozen release commits.
+The Release includes the matching library and CLI **as source**, with signed SHA-256 checksums. Previous previews retain their own packages and provenance. See the [matching contract](docs/CONTRACT.md), [runbook](docs/RUNBOOK.md) and [release notes](docs/RELEASE.md). Use [GitHub Issues](https://github.com/pouriajamali/price-time-matching-core/issues) for questions or bugs.
+
+This preview is bounded to one caller, one synthetic instrument and a fresh in-memory replay. The CLI caps input at 8 MiB, rows at 4,096 UTF-8 bytes and runs at 20,000 commands. Price changes, live market access, durable recovery, venue conformance and latency or profitability evidence are outside the preview's scope. GitHub Actions is disabled for this release.

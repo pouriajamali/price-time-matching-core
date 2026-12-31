@@ -8,7 +8,13 @@ namespace Matching;
 public sealed record Command(string Kind, string OrderId, string? Side = null, long? PriceTicks = null, long? Quantity = null);
 public sealed record Trade(string TradeId, string MakerId, string TakerId, long PriceTicks, long Quantity);
 public sealed record Result(string Status, string Reason, long AcceptedSequence, IReadOnlyList<Trade> Trades);
-public sealed record OrderView(string OrderId, string Side, long PriceTicks, long AcceptedSequence, long AcceptedQuantity, long RemainingQuantity, long ExecutedQuantity, long CancelledQuantity);
+public sealed record OrderView(string OrderId, string Side, long PriceTicks, long AcceptedSequence, long AcceptedQuantity, long RemainingQuantity, long ExecutedQuantity, long CancelledQuantity)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? PrioritySequence { get; init; }
+
+    internal long EffectivePriority => PrioritySequence ?? AcceptedSequence;
+}
 public sealed record Snapshot(long AcceptedSequence, long AcceptedQuantity, long ExecutedQuantity, long CancelledQuantity, long ExecutedNotional, IReadOnlyList<OrderView> Orders, IReadOnlyList<string> BidPriority, IReadOnlyList<string> AskPriority);
 public sealed record Limits(int Resting = 10000, int LifetimeIds = 100000)
 {
@@ -49,6 +55,7 @@ public static class Contract
         {
             "limit" when c.Side is "buy" or "sell" && c.PriceTicks is >= 1 and <= 1000000 && c.Quantity is >= 1 and <= 1000000 => null,
             "cancel" when c.Side is null && c.PriceTicks is null && c.Quantity is null => null,
+            "resize" when c.Side is null && c.PriceTicks is null && c.Quantity is >= 1 and <= 1000000 => null,
             _ => "INVALID_COMMAND"
         };
     }
@@ -57,8 +64,8 @@ public static class Contract
     public static Snapshot Describe(long seq, long accepted, long executed, long cancelled, long notional, IEnumerable<OrderView> orders)
     {
         var all = orders.OrderBy(o => o.OrderId, StringComparer.Ordinal).ToArray();
-        var bids = all.Where(o => o.Side == "buy" && o.RemainingQuantity > 0).OrderByDescending(o => o.PriceTicks).ThenBy(o => o.AcceptedSequence).Select(o => o.OrderId).ToArray();
-        var asks = all.Where(o => o.Side == "sell" && o.RemainingQuantity > 0).OrderBy(o => o.PriceTicks).ThenBy(o => o.AcceptedSequence).Select(o => o.OrderId).ToArray();
+        var bids = all.Where(o => o.Side == "buy" && o.RemainingQuantity > 0).OrderByDescending(o => o.PriceTicks).ThenBy(o => o.EffectivePriority).Select(o => o.OrderId).ToArray();
+        var asks = all.Where(o => o.Side == "sell" && o.RemainingQuantity > 0).OrderBy(o => o.PriceTicks).ThenBy(o => o.EffectivePriority).Select(o => o.OrderId).ToArray();
         return new(seq, accepted, executed, cancelled, notional, all, bids, asks);
     }
 
@@ -72,7 +79,12 @@ public static class Contract
         Line(state.CancelledQuantity);
         Line(state.ExecutedNotional);
         foreach (var o in state.Orders)
-            text.AppendJoin('|', o.OrderId, o.Side, o.PriceTicks.ToString(CultureInfo.InvariantCulture), o.AcceptedSequence.ToString(CultureInfo.InvariantCulture), o.AcceptedQuantity.ToString(CultureInfo.InvariantCulture), o.RemainingQuantity.ToString(CultureInfo.InvariantCulture), o.ExecutedQuantity.ToString(CultureInfo.InvariantCulture), o.CancelledQuantity.ToString(CultureInfo.InvariantCulture)).Append('\n');
+        {
+            text.AppendJoin('|', o.OrderId, o.Side, o.PriceTicks.ToString(CultureInfo.InvariantCulture), o.AcceptedSequence.ToString(CultureInfo.InvariantCulture), o.AcceptedQuantity.ToString(CultureInfo.InvariantCulture), o.RemainingQuantity.ToString(CultureInfo.InvariantCulture), o.ExecutedQuantity.ToString(CultureInfo.InvariantCulture), o.CancelledQuantity.ToString(CultureInfo.InvariantCulture));
+            if (o.PrioritySequence is long priority)
+                text.Append('|').Append(priority.ToString(CultureInfo.InvariantCulture));
+            text.Append('\n');
+        }
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(text.ToString())));
     }
 }
